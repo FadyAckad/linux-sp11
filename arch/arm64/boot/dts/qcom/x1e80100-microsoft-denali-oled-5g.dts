@@ -5,7 +5,12 @@
 #include "x1e80100-microsoft-denali-oled.dts"
 
 / {
-	model = "Microsoft Surface Pro 11th Edition (OLED, 5G)";
+	/*
+	 * The OLED tree's model stays: tools that extract the firmware from
+	 * Windows, such as qcom-firmware-extract, choose the firmware
+	 * directory by the model, and this tree loads the OLED tree's
+	 * firmware.
+	 */
 
 	/*
 	 * The modem's supply switch, as on the CRD. It stays on through a system
