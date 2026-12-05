@@ -347,12 +347,25 @@ static int nvm_write_slot(struct spss_nvm *nvm, unsigned int slot, u8 *data)
 	u32 offset;
 	int ret;
 
-	/* Commit the sector containing the marker, counter and digest last. */
+	/*
+	 * Validate all sector bounds and refuse to overwrite sectors shared
+	 * with the active backup before writing anything to flash.
+	 */
 	for (offset = 0; offset < NVM_SLOT_SIZE; offset += NVM_SECTOR_SIZE) {
-		u64 sector = nvm_sector_offset(nvm, slot, offset) / NVM_SECTOR_SIZE;
+		u32 target = nvm_sector_offset(nvm, slot, offset);
+		u64 sector = target / NVM_SECTOR_SIZE;
 
 		if (sector >= nvm->partition_blocks)
 			return -EINVAL;
+
+		if (target == nvm_sector_offset(nvm, slot ^ 1, offset) &&
+		    memcmp(nvm->slots[slot] + offset, data + offset, NVM_SECTOR_SIZE))
+			return -EOPNOTSUPP;
+	}
+
+	/* Commit the sector containing the marker, counter and digest last. */
+	for (offset = 0; offset < NVM_SLOT_SIZE; offset += NVM_SECTOR_SIZE) {
+		u64 sector = nvm_sector_offset(nvm, slot, offset) / NVM_SECTOR_SIZE;
 
 		if (!memcmp(nvm->slots[slot] + offset, data + offset, NVM_SECTOR_SIZE))
 			continue;
