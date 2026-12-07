@@ -1013,11 +1013,6 @@ int audioreach_configure_protection(struct q6apm_graph *graph);
 int audioreach_shared_memory_send_eos(struct q6apm_graph *graph);
 int audioreach_gain_set_vol_ctrl(struct q6apm *apm,
 				 const struct audioreach_module *module, int vol);
-int audioreach_sp11_inject_module_param(struct q6apm *apm, u32 iid, u32 param_id,
-					const void *payload, size_t size);
-int audioreach_sp11_set_final_volume_q28(struct q6apm *apm, u32 left_q28,
-					 u32 right_q28);
-int audioreach_sp11_set_final_mute(struct q6apm *apm, bool muted);
 int audioreach_send_u32_param(struct q6apm_graph *graph,
 			      const struct audioreach_module *module,
 			      uint32_t param_id, uint32_t param_val);
