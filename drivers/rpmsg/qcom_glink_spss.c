@@ -9,6 +9,7 @@
  * handoff registers. This differs from the three-item GLINK SMEM transport.
  */
 
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/mailbox_client.h>
@@ -173,6 +174,9 @@ static int spss_glink_probe(struct platform_device *pdev)
 	size_t size;
 	u32 host;
 	int ret;
+
+	if (IS_REACHABLE(CONFIG_QCOM_SCM) && !qcom_scm_is_available())
+		return -EPROBE_DEFER;
 
 	ret = of_property_read_u32(dev->of_node, "qcom,remote-pid", &host);
 	if (ret)
