@@ -44,31 +44,20 @@ static int x1e80100_snd_init(struct snd_soc_pcm_runtime *rtd)
 	case WSA_CODEC_DMA_RX_0:
 	case WSA_CODEC_DMA_RX_1:
 		/*
-		 * PA Volume limit REMOVED 2026-08-01. The control now exposes the
-		 * full hardware range, 0..31 (-9 dB .. +37.5 dB, 1.5 dB steps).
-		 *
-		 * Upstream capped this at 6 (0 dB) "to reduce the risk of speaker
-		 * damage until we have active speaker protection in place". Both
-		 * the author and reviewer of that series said the cap should go
-		 * once protection exists. On this machine it does, verified live:
-		 * SP 0x4027 + SP_VI 0x4024 enabled with VI feedback at 8 kHz on
-		 * both amps, R0/T0 byte-identical to Windows, 106/107 calibration
-		 * frames accepted, 20 protection stages accepted at graph start.
-		 *
-		 * WARNING: protection limits excursion and coil temperature. It
-		 * does NOT make arbitrary levels safe on 4 ohm micro-speakers.
-		 * Sustained operation near the top of this range will damage them.
-		 * The operating point is set independently in UCM (SP11-HiFi.conf),
-		 * currently 24 (+27 dB). Do not confuse that PA control with the
-		 * codec's separate PA_AUX setting when comparing deployments.
-		 *
-		 * Digital Volume stays capped at 81 (-3 dB) as upstream, and is the
-		 * runtime knob for fine adjustment in 1 dB steps.
+		 * Set limit of -3 dB on Digital Volume and 0 dB on PA Volume
+		 * to reduce the risk of speaker damage until we have active
+		 * speaker protection in place.
 		 */
 		snd_soc_limit_volume(card, "WSA WSA_RX0 Digital Volume", 81);
 		snd_soc_limit_volume(card, "WSA WSA_RX1 Digital Volume", 81);
 		snd_soc_limit_volume(card, "WSA2 WSA_RX0 Digital Volume", 81);
 		snd_soc_limit_volume(card, "WSA2 WSA_RX1 Digital Volume", 81);
+		snd_soc_limit_volume(card, "SpkrLeft PA Volume", 6);
+		snd_soc_limit_volume(card, "SpkrRight PA Volume", 6);
+		snd_soc_limit_volume(card, "WooferLeft PA Volume", 6);
+		snd_soc_limit_volume(card, "TweeterLeft PA Volume", 6);
+		snd_soc_limit_volume(card, "WooferRight PA Volume", 6);
+		snd_soc_limit_volume(card, "TweeterRight PA Volume", 6);
 		break;
 	case WSA_CODEC_DMA_TX_0:
 	case WSA_CODEC_DMA_TX_1:
