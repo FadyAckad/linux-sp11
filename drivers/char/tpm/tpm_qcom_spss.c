@@ -28,6 +28,7 @@
 #define SPSS_TPM_SUBMIT		0x7003
 #define SPSS_TPM_BUFFER_SIZE	(3 * SZ_4K)
 #define SPSS_TPM_TIMEOUT		msecs_to_jiffies(120000)
+#define SPSS_TPM_DOWN_TIMEOUT	msecs_to_jiffies(2000)
 #define SPSS_TPM_FRAME_SIZE	8
 
 struct spss_tpm {
@@ -92,6 +93,7 @@ static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 			     const u8 *payload, size_t size)
 {
 	u8 frame[SPSS_TPM_FRAME_SIZE + 18] = {};
+	unsigned long timeout = SPSS_TPM_TIMEOUT;
 	unsigned long flags;
 	unsigned long completed;
 	int ret;
@@ -102,6 +104,9 @@ static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 		spin_unlock_irqrestore(&spss->response_lock, flags);
 		return -ENOTCONN;
 	}
+	/* SPSS already failed to answer once: do not wait long for a close. */
+	if (spss->broken)
+		timeout = SPSS_TPM_DOWN_TIMEOUT;
 
 	reinit_completion(&spss->done);
 	spss->transaction++;
@@ -113,7 +118,7 @@ static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 	memcpy(frame + SPSS_TPM_FRAME_SIZE, payload, size);
 
 	ret = rpmsg_send(spss->endpoint, frame, SPSS_TPM_FRAME_SIZE + size);
-	completed = ret ? 0 : wait_for_completion_timeout(&spss->done, SPSS_TPM_TIMEOUT);
+	completed = ret ? 0 : wait_for_completion_timeout(&spss->done, timeout);
 	spin_lock_irqsave(&spss->response_lock, flags);
 	if (!ret)
 		ret = completed ? spss->result : -ETIMEDOUT;
@@ -514,7 +519,17 @@ static int spss_tpm_suspend(struct device *dev)
 		return ret;
 
 	guard(mutex)(&spss->lock);
-	return spss_tpm_close(spss);
+	ret = spss_tpm_close(spss);
+	if (ret && spss->broken) {
+		/*
+		 * The TPM is lost until the next boot. Failing here would abort
+		 * every suspend, each after the full command timeout.
+		 */
+		dev_warn(dev, "SPSS transport is down, suspending with the session open: %d\n", ret);
+		return 0;
+	}
+
+	return ret;
 }
 
 static int spss_tpm_resume(struct device *dev)
@@ -522,7 +537,7 @@ static int spss_tpm_resume(struct device *dev)
 	struct spss_tpm *spss = dev_get_drvdata(dev);
 	int ret;
 
-	if (!spss->registered)
+	if (!spss->registered || spss->broken)
 		return 0;
 
 	guard(mutex)(&spss->chip->tpm_mutex);
