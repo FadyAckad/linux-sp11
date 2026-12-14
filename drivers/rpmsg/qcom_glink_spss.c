@@ -165,6 +165,28 @@ static irqreturn_t spss_glink_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+/* Diagnostic: FIFO indices, to tell an unread message from an unanswered one. */
+static ssize_t fifo_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct spss_glink *edge = dev_get_drvdata(dev);
+
+	if (!edge)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "tx head %u tail %u\nrx head %u tail %u\n",
+			  le32_to_cpu(READ_ONCE(*edge->tx.head)),
+			  le32_to_cpu(READ_ONCE(*edge->tx.tail)),
+			  le32_to_cpu(READ_ONCE(*edge->rx.head)),
+			  le32_to_cpu(READ_ONCE(*edge->rx.tail)));
+}
+static DEVICE_ATTR_ADMIN_RO(fifo);
+
+static struct attribute *spss_glink_attrs[] = {
+	&dev_attr_fifo.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(spss_glink);
+
 static int spss_glink_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -319,6 +341,7 @@ static struct platform_driver spss_glink_driver = {
 	.remove = spss_glink_remove,
 	.driver = {
 		.name = "qcom-glink-spss",
+		.dev_groups = spss_glink_groups,
 		.of_match_table = spss_glink_of_match,
 	},
 };

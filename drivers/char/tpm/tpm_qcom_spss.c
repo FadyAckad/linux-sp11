@@ -44,6 +44,8 @@ struct spss_tpm {
 	dma_addr_t address;
 	u64 vmids;
 	u32 transaction;
+	u32 answered;
+	unsigned long last_answer;
 	u16 command;
 	int result;
 	bool pending;
@@ -66,7 +68,14 @@ static int spss_tpm_callback(struct rpmsg_device *rpdev, void *data, int length,
 
 	spin_lock_irqsave(&spss->response_lock, flags);
 	if (!spss->pending || get_unaligned_le32(data + 4) != spss->transaction) {
+		bool pending = spss->pending;
+		u32 expected = spss->transaction;
+
 		spin_unlock_irqrestore(&spss->response_lock, flags);
+		dev_warn_ratelimited(spss->dev,
+				     "unmatched SPSS message: %d bytes, transaction %#x (expected %#x, %s)\n",
+				     length, get_unaligned_le32(data + 4), expected,
+				     pending ? "waiting" : "not waiting");
 		return 0;
 	}
 
@@ -83,6 +92,8 @@ static int spss_tpm_callback(struct rpmsg_device *rpdev, void *data, int length,
 	}
 
 	spss->pending = false;
+	spss->answered++;
+	spss->last_answer = jiffies;
 	complete(&spss->done);
 	spin_unlock_irqrestore(&spss->response_lock, flags);
 
@@ -134,6 +145,11 @@ static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 			command, get_unaligned_le32(spss->buffer),
 			get_unaligned_le32(spss->buffer + 4),
 			get_unaligned_le32(spss->buffer + 12));
+	if (ret && ret != -EREMOTEIO)
+		dev_err(spss->dev,
+			"SPSS command %#x failed: %d, transaction %#x, %u answered before, last %u ms ago\n",
+			command, ret, spss->transaction, spss->answered,
+			spss->answered ? jiffies_to_msecs(jiffies - spss->last_answer) : 0);
 
 	return ret;
 }

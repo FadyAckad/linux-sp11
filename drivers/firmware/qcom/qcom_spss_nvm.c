@@ -605,12 +605,18 @@ static int nvm_callback(struct rpmsg_device *rpdev, void *data, int length,
 	struct spss_nvm *nvm = dev_get_drvdata(&rpdev->dev);
 	struct sk_buff *skb;
 
-	if (!nvm)
+	if (!nvm) {
+		dev_warn_ratelimited(&rpdev->dev,
+				     "dropped NVM request received before the service was ready: %d bytes\n",
+				     length);
 		return -EAGAIN;
+	}
 
 	if (length <= NVM_FRAME_SIZE || length > NVM_FRAME_SIZE + 0x106 ||
-	    get_unaligned_le32(data))
+	    get_unaligned_le32(data)) {
+		dev_warn_ratelimited(&rpdev->dev, "dropped malformed NVM request: %d bytes\n", length);
 		return -EINVAL;
+	}
 
 	skb = alloc_skb(length, GFP_ATOMIC);
 	if (!skb)
@@ -619,6 +625,8 @@ static int nvm_callback(struct rpmsg_device *rpdev, void *data, int length,
 	skb_put_data(skb, data, length);
 	guard(spinlock_irqsave)(&nvm->requests.lock);
 	if (nvm->stopping || nvm->requests.qlen >= 8) {
+		dev_warn_ratelimited(&rpdev->dev, "dropped NVM request: %s\n",
+				     nvm->stopping ? "service stopping" : "queue full");
 		kfree_skb(skb);
 		return -ESHUTDOWN;
 	}
