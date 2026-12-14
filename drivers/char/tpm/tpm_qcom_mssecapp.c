@@ -19,6 +19,7 @@
 #include <linux/ioport.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
@@ -198,6 +199,26 @@ static void __iomem *mssecapp_buffer(void __iomem *base, phys_addr_t phys,
 	return base + (pa - phys);
 }
 
+/*
+ * Where the device tree enables the GLINK link to the secure processor, the
+ * TPM belongs to tpm_qcom_spss: it takes the TPM over from mssecapp, which
+ * stops answering, and the host then serves the TPM's storage requests.
+ */
+static bool tpm_mssecapp_spss_enabled(void)
+{
+	struct device_node *np;
+	bool enabled;
+
+	if (!IS_ENABLED(CONFIG_TCG_QCOM_SPSS))
+		return false;
+
+	np = of_find_compatible_node(NULL, NULL, "qcom,hamoa-spss-glink");
+	enabled = np && of_device_is_available(np);
+	of_node_put(np);
+
+	return enabled;
+}
+
 static int tpm_mssecapp_probe(struct auxiliary_device *aux_dev,
 			      const struct auxiliary_device_id *aux_dev_id)
 {
@@ -217,6 +238,9 @@ static int tpm_mssecapp_probe(struct auxiliary_device *aux_dev,
 	phys_addr_t phys;
 	u32 size;
 	int ret;
+
+	if (tpm_mssecapp_spss_enabled())
+		return -ENODEV;
 
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
