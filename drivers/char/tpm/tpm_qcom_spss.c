@@ -3,12 +3,14 @@
 #include <linux/auxiliary_bus.h>
 #include <linux/cleanup.h>
 #include <linux/completion.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
 #include <linux/firmware/qcom/spss.h>
 #include <linux/iommu.h>
 #include <linux/iopoll.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
@@ -29,6 +31,14 @@
 #define SPSS_TPM_BUFFER_SIZE	(3 * SZ_4K)
 #define SPSS_TPM_TIMEOUT		msecs_to_jiffies(120000)
 #define SPSS_TPM_DOWN_TIMEOUT	msecs_to_jiffies(2000)
+/*
+ * The SPSS application acknowledges a doorbell, and clears the request or
+ * start word, before it is ready for the next one. A doorbell that follows
+ * within a few milliseconds is sometimes never answered and the application
+ * stops responding until the next boot. Keep this long between the end of
+ * one step and the next doorbell.
+ */
+#define SPSS_TPM_GAP_MS		20
 #define SPSS_TPM_FRAME_SIZE	8
 
 struct spss_tpm {
@@ -46,6 +56,7 @@ struct spss_tpm {
 	u32 transaction;
 	u32 answered;
 	unsigned long last_answer;
+	ktime_t quiet_until;
 	u16 command;
 	int result;
 	bool pending;
@@ -100,6 +111,19 @@ static int spss_tpm_callback(struct rpmsg_device *rpdev, void *data, int length,
 	return 0;
 }
 
+static void spss_tpm_step_done(struct spss_tpm *spss)
+{
+	spss->quiet_until = ktime_add_ms(ktime_get(), SPSS_TPM_GAP_MS);
+}
+
+static void spss_tpm_wait_gap(struct spss_tpm *spss)
+{
+	s64 remaining = ktime_us_delta(spss->quiet_until, ktime_get());
+
+	if (remaining > 0)
+		usleep_range(remaining, remaining + 2000);
+}
+
 static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 			     const u8 *payload, size_t size)
 {
@@ -110,6 +134,7 @@ static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 	int ret;
 
 	lockdep_assert_held(&spss->lock);
+	spss_tpm_wait_gap(spss);
 	spin_lock_irqsave(&spss->response_lock, flags);
 	if (spss->broken && command != SPSS_TPM_CLOSE) {
 		spin_unlock_irqrestore(&spss->response_lock, flags);
@@ -145,6 +170,7 @@ static int spss_tpm_exchange(struct spss_tpm *spss, u16 command,
 			command, get_unaligned_le32(spss->buffer),
 			get_unaligned_le32(spss->buffer + 4),
 			get_unaligned_le32(spss->buffer + 12));
+	spss_tpm_step_done(spss);
 	if (ret && ret != -EREMOTEIO)
 		dev_err(spss->dev,
 			"SPSS command %#x failed: %d, transaction %#x, %u answered before, last %u ms ago\n",
@@ -242,6 +268,7 @@ static int spss_tpm_send(struct tpm_chip *chip, u8 *buffer, size_t capacity,
 
 	/* Observe firmware's response writes after it clears the start flag. */
 	dma_rmb();
+	spss_tpm_step_done(spss);
 	if (get_unaligned_le32(control + 4) & BIT(0)) {
 		spss->broken = true;
 		return -EIO;
@@ -298,6 +325,7 @@ static int spss_tpm_request(struct spss_tpm *spss, u32 request)
 
 	/* Firmware acknowledges the request by clearing it in shared memory. */
 	dma_rmb();
+	spss_tpm_step_done(spss);
 	if (request == 1 && get_unaligned_le32(spss->buffer + 4)) {
 		spss->broken = true;
 		return -EIO;
